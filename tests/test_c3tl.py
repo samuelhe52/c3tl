@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from contextlib import redirect_stdout
@@ -285,6 +286,38 @@ class ResolveAndReviewTest(Env):
                     + assistant({"type": "text", "text": "final"}))
         self.assertEqual(c3tl.review_output(sid),
                          {"review": "final", "findings": [{"file": "a"}], "reviewFinished": True})
+
+
+class HandoffTest(Env):
+    def test_handoffs_name_the_wait_command(self):
+        out, _ = self.run_cli("start", "go", "--cwd", self.cwd)
+        self.assertEqual(out["next"], "c3tl wait " + out["threadId"])
+        sid = self.add_session("cccc3333", [user("one", "p1"), DONE], pid=5, status="idle")
+        out, _ = self.run_cli("queue", "cccc3333", "two")
+        self.assertEqual(out["next"], f"c3tl wait {sid}")
+        self.assertIn("nothing will notify you", out["note"])
+        sid = self.add_session("dddd4444", [user("one", "p1")], pid=6, status="busy")
+        out, _ = self.run_cli("steer", "dddd4444", "focus")
+        self.assertEqual(out["next"], f"c3tl wait {sid}")
+        self.assertIn("Nothing will notify you", out["note"])
+
+    def test_queue_previous_turn_limit_and_old_alias(self):
+        self.add_session("cccc3333", [user("one", "p1")], pid=5, status="busy")
+        for flag in ("--max-wait-previous", "--wait"):
+            out, code = self.run_cli("queue", "cccc3333", "two", flag, "0")
+            self.assertEqual(code, 1)
+            self.assertIn("nothing was queued", out["error"])
+
+    def test_idle_reading_before_the_turn_is_recorded_does_not_end_the_wait(self):
+        sid = self.add_session("cccc3333", [user("one", "p1")], pid=5, status="idle")
+        path = c3tl.transcript_path(sid)
+
+        def finish():
+            with open(path, "a") as f:
+                f.write(assistant({"type": "text", "text": "late"}) + DONE)
+        threading.Timer(0.2, finish).start()
+        out, _ = self.run_cli("wait", "cccc3333", "--seconds", "5")
+        self.assertEqual((out["finished"], out["turnStatus"], out["text"]), (True, "completed", "late"))
 
 
 if __name__ == "__main__":

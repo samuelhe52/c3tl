@@ -27,6 +27,8 @@ PROMPT
 
 Save the returned `threadId`. `start` returns immediately; `--wait SECONDS` waits for a compact result. Use background execution for long waits to keep the supervising conversation responsive.
 
+`start` without `--wait`, `queue`, and `steer` return once the work is handed off, and nothing notifies you when the session settles. Their output's `next` field is the command that waits for it. If a session you own is still running when you end your turn, a `wait` on it must be running, unless the user asked you not to follow up.
+
 ## Supervise and collect results
 
 | Intent | Command | Behavior |
@@ -37,7 +39,7 @@ Save the returned `threadId`. `start` returns immediately; `--wait SECONDS` wait
 | See live progress | `c3tl watch THREAD_ID --seconds 30` | Collects events into one response, not a continuous stream. |
 | Read latest reply | `c3tl result THREAD_ID` | Does not prove the turn ended. |
 | Redirect active work | `c3tl steer THREAD_ID "Focus on the failing check"` | Interrupts the running turn, then continues with the message. |
-| Start a follow-up | `c3tl queue THREAD_ID "Run the remaining checks" --wait 60` | Waits for the session to settle, then starts the next turn; does not wait for it to finish. |
+| Start a follow-up | `c3tl queue THREAD_ID "Run the remaining checks"` | Waits for the session to settle (up to `--max-wait-previous`), then starts the next turn and returns; does not wait for it. |
 
 Use `wait` for completion; do not poll with `watch`. Reserve `watch` for mid-course attention or requested live progress.
 

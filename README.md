@@ -55,7 +55,7 @@ c3tl watch <threadId> --seconds 120           # events until the session settles
 c3tl status <threadId>                        # session state and latest transcript items
 c3tl result <threadId>                        # full latest agent message
 c3tl steer <threadId> "Focus on the loss code" # interrupt the running turn and continue with this
-c3tl queue <threadId> "Now write the fix"     # waits for the session to settle, then starts a new turn
+c3tl queue <threadId> "Now write the fix"     # waits for the session to settle (--max-wait-previous), then starts a new turn; doesn't wait for it
 c3tl stop <threadId> --kill-processes
 c3tl list
 c3tl archive <threadId>
@@ -66,7 +66,7 @@ c3tl review --base main --level high          # /code-review; waits and prints i
 
 `review` starts a session whose prompt is `/code-review [level] [target]`. The target is uncommitted changes by default, or pass one of `--base BRANCH`, `--commit SHA`, or `--instructions TEXT`. `--level` (`low` to `max`) sets the review depth, and the reviewer runs at the effort `/code-review` picks for that level, not at the session's `--effort`. Review accepts the same model, effort, tier, permission, cwd, name, and `-c` options as `start`, and it requests tier `default` (standard speed) unless you pass `--tier priority`. Claude Code runs the review as a background agent. When that agent finishes, `c3tl` collects its output and stops the session, so the parent model doesn't start acting on the findings. The text is in `review` (`(none)` means no findings), and structured findings, if the reviewer reported any, are in `findings`. If `--wait` (default 3600) expires, the review keeps running; use `c3tl wait`, then `c3tl result`.
 
-`wait` blocks until the session settles, then prints a compact result: turn status, the final agent message, the command count, the number of failed commands with the last five of them (output clipped), and the changed files. "Settles" means the session is no longer busy and has no background tasks left. Claude can end a turn while its background tasks still run, and it starts a new turn when they finish. If the wait covers several turns, they're summarized together and listed in `turnIds`. If the session is already idle, `wait` returns the last turn's result at once. `start --wait SECONDS` does the same right after starting. Sessions keep running if `c3tl` exits or times out, so it's safe to run `wait` again.
+`wait` blocks until the session settles, then prints a compact result: turn status, the final agent message, the command count, the number of failed commands with the last five of them (output clipped), and the changed files. "Settles" means the session is no longer busy and has no background tasks left. Claude can end a turn while its background tasks still run, and it starts a new turn when they finish. If the wait covers several turns, they're summarized together and listed in `turnIds`. If the session is already idle, `wait` returns the last turn's result at once. `start --wait SECONDS` does the same right after starting. `start` without `--wait`, `queue`, and `steer` return once the work is handed off. Nothing notifies the caller when the session settles, so their output includes `next`, the `c3tl wait` command for it. Sessions keep running if `c3tl` exits or times out, so it's safe to run `wait` again.
 
 ### Cheap supervision from an agent
 

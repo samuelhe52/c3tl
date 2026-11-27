@@ -25,6 +25,12 @@ FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 POLL = float(os.environ.get("C3TL_POLL", "2"))
 
 
+GRACE = float(os.environ.get("C3TL_GRACE", "10"))
+
+HANDOFF_NOTE = ("nothing will notify you when this session settles; run `next` (in the background if your "
+                "harness supports it) to wait for it, unless the user asked you not to follow up")
+
+
 class C3Error(Exception):
     pass
 
@@ -323,9 +329,17 @@ def turn_summary(turns, chars=500, max_failed=5):
 
 # ---------------------------------------------------------------- waiting
 
-def wait_settled(sess, seconds, tr=None, on_events=None):
-    """Poll until the session stops working (idle, blocked, or gone) or `seconds` pass."""
-    deadline = time.time() + seconds
+def turn_open(tr, turn_id):
+    return bool(turn_id) and any(t["id"] == turn_id and t["status"] == "inProgress" for t in tr.turns)
+
+
+def wait_settled(sess, seconds, tr=None, on_events=None, turn_id=None):
+    """Poll until the session stops working (idle, blocked, or gone) or `seconds` pass.
+
+    Right after a launch, `claude agents` can report idle before the new turn shows as busy. While
+    `turn_id` is still open in the transcript, an idle reading is trusted only after GRACE seconds."""
+    began = time.time()
+    deadline = began + seconds
     tr = tr or load(sess)
     while True:
         sess = refresh(sess)
@@ -340,6 +354,10 @@ def wait_settled(sess, seconds, tr=None, on_events=None):
             events = tr.read()
             if on_events and events:
                 on_events(events)
+            now = time.time()
+            if state == "idle" and turn_open(tr, turn_id) and now < began + GRACE and now < deadline:
+                time.sleep(min(POLL, max(0.0, deadline - now)))
+                continue
             tr.settle(state)
             return sess, job, state, tr, True
         if time.time() >= deadline:
@@ -490,8 +508,8 @@ def cmd_start(a):
     sess, turn_id = start_session(a, prompt)
     info = {**thread_info(sess, a, a.permission_mode), "turnId": turn_id}
     if a.wait is None:
-        return info
-    sess, job, state, tr, done = wait_settled(sess, a.wait)
+        return {**info, "next": f"c3tl wait {sess['sessionId']}", "note": HANDOFF_NOTE}
+    sess, job, state, tr, done = wait_settled(sess, a.wait, turn_id=turn_id)
     first = next((i for i, t in enumerate(tr.turns) if t["id"] == turn_id), 0)
     return {**info, **result_of_wait(sess, job, state, tr, done, first, a.wait)}
 
@@ -632,7 +650,7 @@ def cmd_wait(a):
     if not tr.turns and activity(sess, job_state(sess.get("id"))) not in ("active", "waitingOnTasks"):
         return {"threadId": sess["sessionId"], "turnId": None, "finished": True, "note": "thread has no turns"}
     first = len(tr.turns) - 1 if tr.turns else 0
-    sess, job, state, tr, done = wait_settled(sess, a.seconds, tr)
+    sess, job, state, tr, done = wait_settled(sess, a.seconds, tr, turn_id=tr.current and tr.current["id"])
     return result_of_wait(sess, job, state, tr, done, max(first, 0), a.seconds)
 
 
@@ -683,9 +701,10 @@ def cmd_steer(a):
     stop_session(sess)
     _, turn_id = resume_with(sess, message)
     return {"steered": True, "turnId": turn_id, "interruptedTurnId": old and old["id"],
+            "next": f"c3tl wait {sess['sessionId']}",
             "note": "Claude Code cannot add input to a running turn, so c3tl interrupted it and continued the "
                     "session with this message; the conversation so far is kept. Commands the interrupted "
-                    "turn started may still be running."}
+                    "turn started may still be running. " + HANDOFF_NOTE[0].upper() + HANDOFF_NOTE[1:]}
 
 
 def cmd_queue(a):
@@ -701,7 +720,8 @@ def cmd_queue(a):
         if state not in ("active", "waitingOnTasks"):
             break
         if time.time() > deadline:
-            raise C3Error(f"the session is still working after {a.wait}s; use `steer`, `stop`, or retry")
+            raise C3Error(f"the session is still working after {a.wait}s; nothing was queued. "
+                          "Use `steer`, `stop`, or retry")
         time.sleep(POLL)
         sess = refresh(sess)
     if state == "idle":
@@ -710,7 +730,7 @@ def cmd_queue(a):
     new, turn_id = resume_with(sess, message)
     job = job_state(new.get("id")) or {}
     return {"queued": True, "threadId": new["sessionId"], "turnId": turn_id,
-            "launchFlags": job.get("respawnFlags")}
+            "launchFlags": job.get("respawnFlags"), "next": f"c3tl wait {new['sessionId']}", "note": HANDOFF_NOTE}
 
 
 def descendants(pid):
@@ -876,10 +896,14 @@ def build_parser():
     s.add_argument("thread")
     s.add_argument("message", help="message text, or - to read it from stdin")
 
-    s = add("queue", cmd_queue, "wait for the session to settle, then start a new turn (blocks)")
+    s = add("queue", cmd_queue, "wait for the session to settle, then start a new turn and return; "
+                                "does not wait for the new turn (use `wait` for that)")
     s.add_argument("thread")
     s.add_argument("message", help="message text, or - to read it from stdin")
-    s.add_argument("--wait", type=int, default=3600, help="max seconds to wait (default 3600)")
+    s.add_argument("--max-wait-previous", dest="wait", type=int, default=3600, metavar="SECONDS",
+                   help="max seconds to wait for the session to settle before starting the new turn "
+                        "(default 3600); the new turn is never waited for")
+    s.add_argument("--wait", dest="wait", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     s = add("stop", cmd_stop, "stop the session (interrupting any active turn); it stays resumable")
     s.add_argument("thread")
