@@ -1,5 +1,8 @@
 # c3tl
 
+> [!IMPORTANT]
+> **Archived:** `c3tl` is retired and no longer maintained. Please move to [thread](https://github.com/samuelhe52/thread), its successor.
+
 `c3tl` (Claude Code ctl) is a small command-line client for Claude Code background sessions. It starts, monitors, steers, queues, and stops them, and runs Claude Code's `/code-review`. It speaks the same JSON protocol as [codexctl](https://github.com/samuelhe52/codexctl), so Codex, opencode, and other agent harnesses can hand work to Claude Code the way they hand it to Codex. It also ships an agent skill.
 
 Sessions are ordinary `claude --bg` sessions. They appear in `claude agents`, and a person can take one over at any point with `claude attach <shortId>`, or with `claude --resume <threadId>` once it is stopped.
